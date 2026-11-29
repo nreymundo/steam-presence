@@ -8,6 +8,6 @@ COPY requirements.txt .
 
 RUN pip install -U -r requirements.txt --no-cache-dir
 
-COPY . .
+COPY *.py exampleconfig.json ./
 
 ENTRYPOINT ["python", "main.py"]

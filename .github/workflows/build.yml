@@ -3,29 +3,86 @@ name: Build image
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - "**.md"
-      - "LICENSE"
-      - ".gitignore"
-      - ".github/workflows/build-on-demand.yml"
-      - ".github/workflows/sync-and-build.yml"
-  workflow_dispatch: {}
+  schedule:
+    - cron: "23 4 * * 1"   # Mondays 04:23 UTC
+  workflow_dispatch:
+    inputs:
+      sync_upstream:
+        description: Sync upstream before building
+        type: boolean
+        default: false
 
 permissions:
   contents: read
-  packages: write
 
 env:
   IMAGE_NAME: steam-presence
 
 jobs:
+  sync:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.sync_upstream)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      before: ${{ steps.merge.outputs.before }}
+      sha: ${{ steps.merge.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Merge upstream into main
+        id: merge
+        run: |
+          git fetch https://github.com/JustTemmie/steam-presence.git main
+          if git merge-base --is-ancestor FETCH_HEAD HEAD; then
+            echo "No changes to sync."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          echo "before=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          git merge --no-edit FETCH_HEAD
+          git push origin HEAD:refs/heads/main
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: sync
+    # GITHUB_TOKEN pushes do not start another run; build the synced commit here.
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' &&
+          (needs.sync.result == 'skipped' ||
+           (needs.sync.result == 'success' && needs.sync.outputs.sha != '')) }}
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.sync.outputs.sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Check image inputs
+        id: inputs
+        env:
+          BEFORE: ${{ needs.sync.outputs.before || github.event.before }}
+        run: |
+          # Manual builds and pushes without a known base still publish.
+          if [[ -n "$BEFORE" ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            if git diff --quiet "$BEFORE" HEAD -- Dockerfile .dockerignore requirements.txt exampleconfig.json ':(top,glob)*.py'; then
+              echo "No image inputs changed."
+              exit 0
+            else
+              status=$?
+              if [[ "$status" != 1 ]]; then exit "$status"; fi
+            fi
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GHCR
+        if: steps.inputs.outputs.changed == 'true'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -36,22 +93,27 @@ jobs:
       # Renovate's docker datasource needs to propose an update. The sha-* tags tie the image to
       # its commit and latest is a convenience alias.
       - name: Compute version tag
+        if: steps.inputs.outputs.changed == 'true'
         id: version
         run: echo "tag=v0.$(date -u +'%Y%m%d').${{ github.run_number }}" >> "$GITHUB_OUTPUT"
 
       - name: Docker metadata
+        if: steps.inputs.outputs.changed == 'true'
         id: meta
         uses: docker/metadata-action@v5
         with:
+          context: git
           images: ghcr.io/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest
             type=raw,value=${{ steps.version.outputs.tag }}
             type=sha,format=long
             type=sha,format=short
       - name: Build and push
+        if: steps.inputs.outputs.changed == 'true'
         uses: docker/build-push-action@v6
         with:
+          context: .
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

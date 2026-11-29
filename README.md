@@ -4,13 +4,9 @@
 
 a simple script to fetch a Steam user's current game and related info, and display it as a Discord rich presence
 
-![GitHub last commit (by committer)](https://img.shields.io/github/last-commit/justtemmie/steam-presence)
-![stars](https://img.shields.io/github/stars/justTemmie/steam-presence)
-![visitors](https://visitor-badge.laobi.icu/badge?page_id=justtemmie.steam-presence)
+This is an independently maintained fork of [JustTemmie/steam-presence](https://github.com/JustTemmie/steam-presence), originally created by [JustTemmie](https://github.com/JustTemmie) and developed with the help of upstream contributors. This fork pulls in upstream updates and maintains its own changes and releases.
 
-Made with ❤ by myself and our contributors
-
-If you have any issues with the script and you can't solve it yourself, don't be ashamed to open an issue! I will typically get back to you within 0-1 days
+For issues specific to this fork, please use [this fork's issue tracker](https://github.com/nreymundo/steam-presence/issues).
 
 
 ### Showcase
