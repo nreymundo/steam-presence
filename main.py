@@ -708,7 +708,7 @@ def getGameDiscordID(loops=0):
 
     log(f"fetching the Discord game ID for {gameName}")
     r = makeWebRequest("https://discord.com/api/v10/applications/detectable")
-    
+
     response = []
     if r == "error":
         if loops <= 3:
@@ -722,7 +722,10 @@ def getGameDiscordID(loops=0):
         except ValueError:
             games = None
         if isinstance(games, list):
-            response = games
+            response = [
+                game for game in games
+                if isinstance(game, dict) and isinstance(game.get("name"), str) and game.get("id")
+            ]
         else:
             error("invalid Discord game catalog; using configured game IDs")
     
@@ -751,7 +754,7 @@ def getGameDiscordID(loops=0):
     # only done if the game was detected thru steam's API, as `gameSteamID` might be outdated otherwise
     if isPlayingSteamGame and gameSteamID:
         for i in response:
-            skus = i.get("third_party_skus") if isinstance(i, dict) else None
+            skus = i.get("third_party_skus")
             if isinstance(skus, list) and any(
                 isinstance(sku, dict)
                 and sku.get("distributor") == "steam"
@@ -765,8 +768,6 @@ def getGameDiscordID(loops=0):
         
     # loop thru all games
     for i in response:
-        if not isinstance(i, dict) or not isinstance(i.get("name"), str) or not i.get("id"):
-            continue
         gameNames = []                      
         gameNames.append(i["name"])
         # for handling demos of games, adding it as a valid discord name because it's easier
@@ -796,8 +797,6 @@ def getGameDiscordID(loops=0):
     # both spellings are folded, so this also covers a name that is already spelled with digits
     foldedName = replaceRomanNumerals(normalizedName)
     for i in response:
-        if not isinstance(i, dict) or not isinstance(i.get("name"), str) or not i.get("id"):
-            continue
         foldedCandidates = [
             removeChars(replaceRomanNumerals(candidate.lower()), ignoredChars)
             for candidate in (i["name"], i["name"] + " demo")
