@@ -24,6 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      issues: write
     outputs:
       before: ${{ steps.merge.outputs.before }}
       sha: ${{ steps.merge.outputs.sha }}
@@ -42,9 +43,39 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           echo "before=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          git merge --no-edit FETCH_HEAD
+          if ! git merge --no-edit FETCH_HEAD; then
+            conflicts=$(git diff --name-only --diff-filter=U)
+            if [[ -n "$conflicts" ]]; then
+              {
+                echo "### Upstream merge conflict"
+                echo "Upstream $(git rev-parse FETCH_HEAD) could not merge into $GITHUB_SHA."
+                echo "Resolve these files before publishing a new image:"
+                printf '    %s\n' "$conflicts" | sed '2,$s/^/    /'
+                echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+              } | tee -a "$GITHUB_STEP_SUMMARY" > "$RUNNER_TEMP/sync-conflict.md"
+              echo "conflict=true" >> "$GITHUB_OUTPUT"
+              git merge --abort
+            fi
+            exit 1
+          fi
+          python3 -I -m py_compile main.py
+          python3 -I tests/check_presence.py
           git push origin HEAD:refs/heads/main
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Report upstream conflict
+        if: failure() && steps.merge.outputs.conflict == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Upstream sync blocked by merge conflicts"
+          body="$RUNNER_TEMP/sync-conflict.md"
+          issue=$(gh issue list --state open --author 'github-actions[bot]' --limit 100 --json number,title --jq '.[] | select(.title == "Upstream sync blocked by merge conflicts") | .number' | head -n 1)
+          if [[ -n "$issue" ]]; then
+            gh issue edit "$issue" --body-file "$body"
+          else
+            gh issue create --title "$title" --body-file "$body"
+          fi
 
   build:
     needs: sync
@@ -80,6 +111,12 @@ jobs:
             fi
           fi
           echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check presence detection
+        if: steps.inputs.outputs.changed == 'true'
+        run: |
+          python3 -I -m py_compile main.py
+          python3 -I tests/check_presence.py
 
       - name: Log in to GHCR
         if: steps.inputs.outputs.changed == 'true'
